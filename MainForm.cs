@@ -56,6 +56,7 @@ internal sealed class MainForm : Form
             if (string.IsNullOrWhiteSpace(_server.Text)) Log("Enter the server address Mike gave you, then click Join.");
             RefreshVersions();
             if (_settings.AutoCheckUpdates) await CheckUpdatesAsync(interactive: false);
+            CheckForCrashes();
             if (!string.IsNullOrWhiteSpace(_server.Text)) await PingAsync();
         };
     }
@@ -139,14 +140,64 @@ internal sealed class MainForm : Form
         if (!File.Exists(Path.Combine(Updater.HookDir, "SE2Hook.dll"))) await CheckUpdatesAsync(interactive: false);
         try
         {
-            GameLauncher.Join(_server.Text.Trim());
+            Process game = GameLauncher.Join(_server.Text.Trim());
             Log("Space Engineers 2 is starting. Loading into the server takes 1-3 minutes, then the world can take another 10-30 seconds to appear.");
+            if (CrashReports.Pending > 0) Log(CrashReports.Pending + " crash report(s) will be sent to the server about a minute after you are in.");
+            if (game != null)
+            {
+                game.EnableRaisingEvents = true;
+                game.Exited += (_, _) => BeginInvoke(() =>
+                {
+                    Log("Space Engineers 2 closed.");
+                    CheckForCrashes();
+                });
+            }
         }
         catch (Exception ex)
         {
             Log("Could not join: " + ex.Message);
             MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    /// <summary>Looks for crashes since the last check and, with the player's consent, queues their logs.</summary>
+    private void CheckForCrashes()
+    {
+        try
+        {
+            DateTime since = _settings.LastCrashScanUtc;
+            if (since == DateTime.MinValue) since = DateTime.UtcNow.AddDays(-1); // first run: only recent crashes
+            List<FileInfo> crashes = CrashReports.FindNewCrashes(since);
+            _settings.LastCrashScanUtc = DateTime.UtcNow;
+            _settings.Save();
+            if (crashes.Count == 0) return;
+            FileInfo latest = crashes[^1];
+            Log("Space Engineers 2 crashed at " + latest.LastWriteTime.ToString("HH:mm") + ".");
+            bool send = _settings.CrashReports == "always";
+            if (_settings.CrashReports == "ask")
+            {
+                var sendBtn = new TaskDialogButton("Send to server");
+                var skipBtn = new TaskDialogButton("Don't send");
+                var page = new TaskDialogPage
+                {
+                    Caption = Text,
+                    Heading = "Space Engineers 2 crashed",
+                    Text = "Send the crash logs to Mike's server so the bug can be fixed?\n\n" +
+                           "They are sent automatically about a minute after your next join. The logs contain game events, " +
+                           "basic PC info the game writes itself (CPU, RAM, Windows version) and your player identity.",
+                    Icon = TaskDialogIcon.Warning,
+                    Buttons = { sendBtn, skipBtn },
+                    Verification = new TaskDialogVerificationCheckBox("Always do this, don't ask again"),
+                };
+                TaskDialogButton answer = TaskDialog.ShowDialog(this, page);
+                send = answer == sendBtn;
+                if (page.Verification.Checked) { _settings.CrashReports = send ? "always" : "never"; _settings.Save(); }
+            }
+            if (!send) { Log("Crash logs not sent. You can still use 'Collect logs'."); return; }
+            string zip = CrashReports.Package(latest);
+            Log("Crash logs queued (" + new FileInfo(zip).Length / 1024 + " KB). They go to the server on your next join.");
+        }
+        catch (Exception ex) { Log("Crash check failed: " + ex.Message); }
     }
 
     private void CollectLogs()

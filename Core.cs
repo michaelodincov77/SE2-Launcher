@@ -15,6 +15,9 @@ internal sealed class Settings
 {
     public string Server { get; set; } = "";
     public bool AutoCheckUpdates { get; set; } = true;
+    /// <summary>"ask", "always" or "never": whether crash logs are queued for sending to the server.</summary>
+    public string CrashReports { get; set; } = "ask";
+    public DateTime LastCrashScanUtc { get; set; } = DateTime.MinValue;
 
     private static string PathOf => Path.Combine(AppContext.BaseDirectory, "settings.json");
 
@@ -166,7 +169,7 @@ internal static class GameLauncher
         return null;
     }
 
-    public static void Join(string server)
+    public static Process Join(string server)
     {
         if (!IsSteamRunning()) throw new InvalidOperationException("Steam is not running. Start Steam, log in, then try again.");
         if (IsGameRunning()) throw new InvalidOperationException("Space Engineers 2 is already running. Close it first.");
@@ -189,8 +192,10 @@ internal static class GameLauncher
         psi.Environment["SE2HOOK_LOG"] = Path.Combine(Updater.Root, "hook-client.log");
         psi.Environment["SE2HOOK_CONNECT"] = server;
         psi.Environment["SE2HOOK_NETFIX"] = "1";
-        Process.Start(psi);
+        psi.Environment["SE2HOOK_OUTBOX"] = CrashReports.Outbox;
+        Process p = Process.Start(psi);
         File.AppendAllText(Path.Combine(Updater.Root, "join-history.txt"), $"joined {server} at {DateTime.Now:o} (patch {Updater.InstalledHookVersion})\r\n");
+        return p;
     }
 
     /// <summary>Zips the newest game logs and the patch log to the Desktop; returns the zip path.</summary>
@@ -210,6 +215,69 @@ internal static class GameLauncher
             if (File.Exists(p)) zip.CreateEntryFromFile(p, extra);
         }
         return zipPath;
+    }
+}
+
+/// <summary>Finds game crashes in the client logs and packages them for the patch to send to the server.</summary>
+internal static class CrashReports
+{
+    public static string Outbox => Path.Combine(Updater.Root, "crash-outbox");
+    private static string LogsDir => Path.Combine(Updater.Root, "Client", "Temp", "Logs");
+
+    public static int Pending => Directory.Exists(Outbox) ? Directory.GetFiles(Outbox, "*.zip").Length : 0;
+
+    /// <summary>Main client logs written since <paramref name="sinceUtc"/> that end in a fatal crash.</summary>
+    public static List<FileInfo> FindNewCrashes(DateTime sinceUtc)
+    {
+        var result = new List<FileInfo>();
+        if (!Directory.Exists(LogsDir)) return result;
+        foreach (FileInfo f in new DirectoryInfo(LogsDir).GetFiles("SpaceEngineers2.DedicatedClient_*.log"))
+        {
+            if (f.LastWriteTimeUtc <= sinceUtc) continue;
+            string n = f.Name;
+            if (n.Contains("Render12") || n.Contains("_Stats") || n.Contains("Mission")) continue;
+            try
+            {
+                using var fs = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs);
+                string text = sr.ReadToEnd();
+                if (text.Contains("A fatal exception was caught")) result.Add(f);
+            }
+            catch { }
+        }
+        return result.OrderBy(f => f.LastWriteTimeUtc).ToList();
+    }
+
+    /// <summary>Zips one crash (its logs + the tail of the patch log) into the outbox; returns the zip path.</summary>
+    public static string Package(FileInfo crashLog)
+    {
+        Directory.CreateDirectory(Outbox);
+        string stamp = crashLog.LastWriteTime.ToString("yyyyMMdd-HHmmss");
+        string zipPath = Path.Combine(Outbox, $"crash-{stamp}.zip");
+        if (File.Exists(zipPath)) return zipPath;
+        string tmp = zipPath + ".tmp";
+        if (File.Exists(tmp)) File.Delete(tmp);
+        using (ZipArchive zip = ZipFile.Open(tmp, ZipArchiveMode.Create))
+        {
+            // the crashed session's logs share the name prefix up to the process id
+            string prefix = Path.GetFileNameWithoutExtension(crashLog.Name);
+            foreach (FileInfo f in crashLog.Directory.GetFiles(prefix + "*.log"))
+                AddShared(zip, f.FullName, "Logs/" + f.Name, 4 * 1024 * 1024);
+            AddShared(zip, Path.Combine(Updater.Root, "hook-client.log"), "hook-client.log", 512 * 1024);
+            AddShared(zip, Path.Combine(Updater.Root, "join-history.txt"), "join-history.txt", 64 * 1024);
+        }
+        File.Move(tmp, zipPath);
+        return zipPath;
+    }
+
+    // Adds a file that may still be open by the game; keeps only the last maxBytes.
+    private static void AddShared(ZipArchive zip, string path, string entryName, int maxBytes)
+    {
+        if (!File.Exists(path)) return;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fs.Length > maxBytes) fs.Seek(-maxBytes, SeekOrigin.End);
+        using Stream e = zip.CreateEntry(entryName, CompressionLevel.Optimal).Open();
+        fs.CopyTo(e);
     }
 }
 
