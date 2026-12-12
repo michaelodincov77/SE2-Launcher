@@ -22,6 +22,9 @@ internal sealed class NamesLayer : Form
     private long _gwAt;
     private readonly Font _font = new("Segoe UI", 10f, FontStyle.Bold);
     private List<(float x, float y, string dist, bool hidden, string name)> _tags = new();
+    private List<(float x, float y, string dist, string name)> _ores = new();
+    private bool _oresFlag, _overlayFlag;
+    private long _flagsAt;
 
     public NamesLayer(Process game, string linkDir)
     {
@@ -56,12 +59,19 @@ internal sealed class NamesLayer : Form
         Enabled2 = on;
         string flag = Path.Combine(_link, "names-on.txt");
         try { Directory.CreateDirectory(_link); if (on) File.WriteAllText(flag, "1"); else File.Delete(flag); } catch { }
-        if (on) _timer.Start(); else { _timer.Stop(); Hide(); }
+        _timer.Start(); // keeps running: always-on ore tags use this layer too (Pump hides it when there is nothing to show)
     }
 
     private void Pump()
     {
-        if (_game.HasExited) { SetEnabled(false); return; }
+        if (_game.HasExited) { SetEnabled(false); _timer.Stop(); Hide(); return; }
+        if (Environment.TickCount64 - _flagsAt > 300)
+        {
+            _flagsAt = Environment.TickCount64;
+            _oresFlag = File.Exists(Path.Combine(_link, "ores-always.txt"));
+            _overlayFlag = File.Exists(Path.Combine(_link, "overlay-on.txt"));
+        }
+        if (!Enabled2 && !_oresFlag) { if (Visible) Hide(); return; }
         if (_gw == IntPtr.Zero || Environment.TickCount64 - _gwAt > 2000 || !IsWindow(_gw)) { _gw = GameLauncher.GameWindow(_game); _gwAt = Environment.TickCount64; }
         IntPtr gw = _gw;
         IntPtr fg = GetForegroundWindow();
@@ -77,14 +87,19 @@ internal sealed class NamesLayer : Form
         if (!Visible) Show();
         string? text = ReadShared();
         if (text == null) return; // nothing new since the last frame
-        var tags = new List<(float, float, string, bool, string)>();
+        var tags = new List<(float, float, string, bool, string)>(); var ores = new List<(float, float, string, string)>();
         foreach (string l in text.Split('\n'))
         {
             string[] s = l.Split('|');
+            if (s.Length >= 5 && s[0] == "O")
+            {
+                try { ores.Add((float.Parse(s[1], CultureInfo.InvariantCulture), float.Parse(s[2], CultureInfo.InvariantCulture), s[3], string.Join("|", s, 4, s.Length - 4))); } catch { }
+                continue;
+            }
             if (s.Length < 6 || s[0] != "P") continue;
             try { tags.Add((float.Parse(s[1], CultureInfo.InvariantCulture), float.Parse(s[2], CultureInfo.InvariantCulture), s[3], s[4] == "1", string.Join("|", s, 5, s.Length - 5))); } catch { }
         }
-        _tags = tags;
+        _tags = Enabled2 ? tags : new(); _ores = _oresFlag && !_overlayFlag ? ores : new(); // the open admin menu draws its own (clickable) ore tags
         Invalidate();
     }
 
@@ -117,6 +132,11 @@ internal sealed class NamesLayer : Form
         return pid == (uint)Environment.ProcessId;
     }
 
+    private static string FormatDist(string m)
+    {
+        if (!double.TryParse(m, NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) return m;
+        return d < 1000 ? d.ToString("0") + " m" : (d / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " km";
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -124,6 +144,21 @@ internal sealed class NamesLayer : Form
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
         int w = ClientSize.Width, h = ClientSize.Height;
         using var outline = new SolidBrush(Color.FromArgb(10, 10, 10));
+        Color cyan = Color.FromArgb(110, 220, 255);
+        foreach (var o in _ores)
+        {
+            string label = o.name + "  " + FormatDist(o.dist);
+            SizeF ls = g.MeasureString(label, _font);
+            float ox = o.x * w, oy = o.y * h;
+            float x0 = ox - ls.Width / 2, y0 = oy - ls.Height - 4;
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                    if (dx != 0 || dy != 0) g.DrawString(label, _font, outline, x0 + dx, y0 + dy);
+            using var cf = new SolidBrush(cyan);
+            g.DrawString(label, _font, cf, x0, y0);
+            g.FillRectangle(outline, ox - 3, oy - 3, 7, 7);
+            g.FillRectangle(cf, ox - 2, oy - 2, 5, 5);
+        }
         foreach (var t in _tags)
         {
             Color c = t.hidden ? Color.FromArgb(170, 176, 188) : Color.White;

@@ -35,6 +35,18 @@ internal sealed class AdminOverlay : Form
     private bool _interactive = true;
     private bool? _isAdmin;
     private string _me = "", _players = "", _log = "", _toast = "", _bodies = "";
+
+    // ---- Ores tab state ----
+    private sealed class Ore { public string Name = "", X = "", Y = "", Z = "", Gx = "", Gy = "", Gz = ""; public double Dist, Size; }
+    private string _oreHead = "idle|0|0|0|0|";
+    private List<Ore> _oreList = new();
+    private List<Tag> _oreTags = new();
+    private double _oreRangeKm = 5;
+    private Rectangle _oreTrack;
+    private bool _oreDrag;
+    private long _oreAsked;
+    private string _oreShown = "";
+    private bool _oreAlways;
     private long _toastUntil;
     private List<Tag> _tags = new();
     private Tag? _look, _selected;
@@ -58,6 +70,10 @@ internal sealed class AdminOverlay : Form
         KeyPreview = true;
         Text = "SE2 Admin";
         _timer.Tick += (_, _) => Pump();
+        _oreAlways = File.Exists(Path.Combine(_link, "ores-always.txt"));
+        MouseDown += (_, e) => { if (_tab == "ores" && _oreTrack.Contains(e.Location)) { _oreDrag = true; SetOreRangeFromMouse(e.X); } };
+        MouseMove += (_, e) => { if (_oreDrag) SetOreRangeFromMouse(e.X); };
+        MouseUp += (_, e) => _oreDrag = false;
         MouseClick += (_, e) => { foreach (var (r, a) in _hits.ToArray()) if (r.Contains(e.Location)) { a(); Invalidate(); return; } };
         KeyDown += (_, e) =>
         {
@@ -167,6 +183,8 @@ internal sealed class AdminOverlay : Form
     {
         if (_game.HasExited) { HideOverlay(); return; }
         if (Environment.TickCount64 - _lastStatus > 3000) RefreshStatus();
+        if (_tab == "ores" && Environment.TickCount64 - _oreAsked > (_oreHead.StartsWith("scanning") ? 1000 : 4000)) { _oreAsked = Environment.TickCount64; Send("j.ores", OnOres); }
+        SyncOreFile();
         string inDir = Path.Combine(_link, "in");
         if (Directory.Exists(inDir))
             foreach (string f in Directory.GetFiles(inDir, "*.txt"))
@@ -185,20 +203,20 @@ internal sealed class AdminOverlay : Form
         string path = Path.Combine(_link, "view.txt");
         string[] lines;
         try { lines = File.ReadAllLines(path); } catch { return; }
-        var tags = new List<Tag>();
+        var tags = new List<Tag>(); var oreTags = new List<Tag>();
         Tag? look = null;
         foreach (string l in lines)
         {
             string[] p = l.Split('|');
-            if (p.Length < 8 || (p[0] != "T" && p[0] != "L")) continue;
+            if (p.Length < 8 || (p[0] != "T" && p[0] != "L" && p[0] != "O")) continue;
             var t = new Tag
             {
                 X = float.Parse(p[1], CultureInfo.InvariantCulture), Y = float.Parse(p[2], CultureInfo.InvariantCulture),
                 Dist = FormatDist(p[3]), Px = p[4], Py = p[5], Pz = p[6], Name = string.Join("|", p, 7, p.Length - 7),
             };
-            if (p[0] == "T") tags.Add(t); else look = t;
+            if (p[0] == "T") tags.Add(t); else if (p[0] == "O") oreTags.Add(t); else look = t;
         }
-        _tags = tags;
+        _tags = tags; _oreTags = oreTags;
         _look = look;
         Tag? card = CardGrid();
         if (card != null && (card.Name + card.Key != _cardFor || Environment.TickCount64 - _cardAsked > 5000) && Environment.TickCount64 - _cardAsked > 800)
@@ -256,7 +274,7 @@ internal sealed class AdminOverlay : Form
         g.DrawLine(P(Color.FromArgb(120, Gold)), 0, 40, w, 40);
         Txt(g, "SE2 ADMIN", _fb, Gold, 14, 11);
         int x = 120;
-        foreach (var (id, label) in new[] { ("look", "Look at"), ("grids", "Grids"), ("players", "Players"), ("bodies", "Bodies"), ("log", "Log") })
+        foreach (var (id, label) in new[] { ("look", "Look at"), ("grids", "Grids"), ("players", "Players"), ("bodies", "Bodies"), ("ores", "Ores"), ("log", "Log") })
         {
             var sz = TextRenderer.MeasureText(label, _f);
             var r = new Rectangle(x, 0, sz.Width + 20, 40);
@@ -285,8 +303,10 @@ internal sealed class AdminOverlay : Form
         // tab content
         if (_tab == "players") DrawPlayers(g, 12, 84, Math.Min(460, w - 24));
         else if (_tab == "bodies") DrawBodies(g, 12, 84, Math.Min(560, w - 24));
+        else if (_tab == "ores") { DrawOreTags(g, w, h); DrawOres(g, 12, 84, Math.Min(520, w - 24)); }
         else if (_tab == "log") DrawLog(g, 12, 84, Math.Min(760, w - 24), h - 84 - 40);
         if (_tab == "grids") DrawTags(g, w, h);
+        if (_oreAlways && _tab != "ores") DrawOreTags(g, w, h); // always-on tags stay visible (and clickable) over the menu
 
         // crosshair helper + grid card
         if (_tab == "look" || _tab == "grids")
@@ -403,6 +423,135 @@ internal sealed class AdminOverlay : Form
             ry += 62;
         }
         if (rows.Length == 0) Txt(g, "loading…", _f, Text2, x + 12, ry + 8);
+    }
+
+    private void OnOres(string r)
+    {
+        if (r.StartsWith("DENIED")) return;
+        string[] lines = r.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return;
+        _oreHead = lines[0];
+        var list = new List<Ore>();
+        for (int i = 1; i < lines.Length; i++)
+        {
+            string[] p = lines[i].Split('|');
+            if (p.Length < 9) continue;
+            list.Add(new Ore
+            {
+                Name = p[0], Dist = double.Parse(p[1], CultureInfo.InvariantCulture), X = p[2], Y = p[3], Z = p[4], Gx = p[5], Gy = p[6], Gz = p[7],
+                Size = double.Parse(p[8], CultureInfo.InvariantCulture),
+            });
+        }
+        _oreList = list;
+        Invalidate();
+    }
+
+    // the game projects these into O| lines in view.txt while the Ores tab is open
+    private void SyncOreFile()
+    {
+        string want = _tab == "ores" || _oreAlways ? string.Join("\n", _oreList.ConvertAll(o => o.Name + "|" + o.X + "|" + o.Y + "|" + o.Z)) : "";
+        if (want == _oreShown) return;
+        _oreShown = want;
+        string f = Path.Combine(_link, "ores-show.txt");
+        try { if (want.Length == 0) File.Delete(f); else File.WriteAllText(f, want); } catch { }
+    }
+
+    private void SetOreRangeFromMouse(int mx)
+    {
+        if (_oreTrack.Width <= 0) return;
+        double t = Math.Clamp((mx - _oreTrack.X) / (double)_oreTrack.Width, 0, 1);
+        _oreRangeKm = Math.Max(0.5, Math.Round(t * 25 * 2) / 2); // 0.5 km steps
+        Invalidate();
+    }
+
+    private void DrawOres(Graphics g, int x, int y, int w)
+    {
+        string[] h = _oreHead.Split('|');
+        string state = h.Length > 0 ? h[0] : "idle";
+        var groups = new Dictionary<string, (int count, Ore nearest)>();
+        foreach (Ore o in _oreList)
+            groups[o.Name] = groups.TryGetValue(o.Name, out var gp) ? (gp.count + 1, gp.nearest.Dist <= o.Dist ? gp.nearest : o) : (1, o);
+        int rows = Math.Max(1, groups.Count);
+        Box(g, new Rectangle(x, y, w, 150 + rows * 34));
+        Txt(g, "Ore finder", _fb, Text1, x + 12, y + 10);
+
+
+        int ty = y + 50;
+        Txt(g, "Range", _f, Text2, x + 12, ty - 9);
+        _oreTrack = new Rectangle(x + 70, ty - 8, w - 170, 16);
+        g.FillRectangle(B(Color.FromArgb(40, 44, 52)), _oreTrack.X, ty - 2, _oreTrack.Width, 4);
+        int knob = _oreTrack.X + (int)(_oreTrack.Width * Math.Min(1, _oreRangeKm / 25));
+        g.FillRectangle(B(Gold), _oreTrack.X, ty - 2, knob - _oreTrack.X, 4);
+        g.FillEllipse(B(Gold), knob - 7, ty - 7, 14, 14);
+        Txt(g, _oreRangeKm.ToString("0.#", CultureInfo.InvariantCulture) + " km", _fb, Gold, x + w - 90, ty - 10);
+        Txt(g, "0", _fs, Text2, _oreTrack.X - 4, ty + 8); Txt(g, "25 km", _fs, Text2, _oreTrack.Right - 22, ty + 8);
+
+        int by = y + 80, bx = x + 12;
+        bool scanning = state == "scanning";
+        bx = Btn(g, bx, by, scanning ? "Rescan" : "Scan", Gold, () => { Do("ores.scan me " + (_oreRangeKm * 1000).ToString("0", CultureInfo.InvariantCulture)); _oreAsked = 0; _oreList = new(); });
+        if (scanning) bx = Btn(g, bx, by, "Stop", Text1, () => Do("ores.stop"));
+        Btn(g, x + w - 168, y + 8, "Always show tags: " + (_oreAlways ? "ON" : "OFF"), _oreAlways ? Gold : Text1, () =>
+        {
+            _oreAlways = !_oreAlways;
+            string f = Path.Combine(_link, "ores-always.txt");
+            try { if (_oreAlways) File.WriteAllText(f, "1"); else File.Delete(f); } catch { }
+            _oreShown = "-"; // rewrite the tag file
+        });
+        string status = state switch
+        {
+            "scanning" => "Scanning… " + h[1] + " / " + h[2] + " chunks · " + h[4] + " s",
+            "done" => "Done: " + _oreList.Count + " deposit(s) within " + Km(h[3]) + " · " + h[4] + " s",
+            "stopped" => "Stopped at " + h[1] + " / " + h[2] + " chunks",
+            "failed" => "Scan failed: " + (h.Length > 5 ? h[5] : ""),
+            _ => "Pick a range and press Scan. Bigger ranges take longer.",
+        };
+        Txt(g, status, _fs, state == "failed" ? Red : Text2, bx + 8, by + 5);
+
+        int ry = y + 116;
+        g.DrawLine(P(Line), x, ry, x + w, ry);
+        ry += 6;
+        if (groups.Count == 0)
+            Txt(g, state == "done" ? "No ore found in range." : state == "scanning" ? "Nothing yet…" : "", _f, Text2, x + 12, ry + 6);
+        foreach (var kv in groups.OrderBy(k => k.Value.nearest.Dist))
+        {
+            Ore near = kv.Value.nearest;
+            Txt(g, kv.Key, _fb, Text1, x + 12, ry + 6);
+            Txt(g, kv.Value.count + " found · nearest " + Km(near.Dist.ToString("0", CultureInfo.InvariantCulture)), _fs, Text2, x + 170, ry + 8);
+            Ore go = near;
+            Btn(g, x + w - 92, ry + 3, "Go there", Text1, () => Do("tp me " + go.Gx + " " + go.Gy + " " + go.Gz));
+            ry += 34;
+        }
+    }
+
+    private static string Km(string metres)
+    {
+        double m = double.Parse(metres, CultureInfo.InvariantCulture);
+        return m < 1000 ? m.ToString("0") + " m" : (m / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " km";
+    }
+
+    private void DrawOreTags(Graphics g, int w, int h)
+    {
+        Color cyan = Color.FromArgb(110, 220, 255);
+        foreach (Tag t in _oreTags)
+        {
+            string label = t.Name + "  " + t.Dist;
+            var sz = TextRenderer.MeasureText(label, _fs);
+            int px = (int)(t.X * w) - sz.Width / 2, py = (int)(t.Y * h) - 26;
+            if (py < 76) continue;
+            var r = new Rectangle(px - 6, py, sz.Width + 12, sz.Height + 6);
+            g.FillRectangle(B(Panel), r);
+            g.DrawRectangle(P(Color.FromArgb(160, cyan)), r);
+            Txt(g, label, _fs, cyan, px, py + 3);
+            g.FillEllipse(B(cyan), (int)(t.X * w) - 3, (int)(t.Y * h) - 3, 6, 6);
+            Tag tt = t;
+            _hits.Add((r, () =>
+            {
+                Ore? o = _oreList.Find(q => q.X == tt.Px && q.Y == tt.Py && q.Z == tt.Pz);
+                if (o == null) return;
+                if (MessageBox.Show(this, "Teleport above this " + o.Name + " deposit (" + tt.Dist + " away)?", "Go to ore", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    Do("tp me " + o.Gx + " " + o.Gy + " " + o.Gz);
+            }));
+        }
     }
 
     private void DrawBodies(Graphics g, int x, int y, int w)
