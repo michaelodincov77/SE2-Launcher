@@ -1,0 +1,7 @@
+bin/
+obj/
+settings.json
+hook/
+Client/
+*.log
+join-history.txt
