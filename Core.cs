@@ -15,6 +15,7 @@ internal sealed class Settings
 {
     public string Server { get; set; } = "";
     public bool AutoCheckUpdates { get; set; } = true;
+    public bool DesktopShortcut { get; set; } = true;
     /// <summary>"ask", "always" or "never": whether crash logs are queued for sending to the server.</summary>
     public string CrashReports { get; set; } = "ask";
     public DateTime LastCrashScanUtc { get; set; } = DateTime.MinValue;

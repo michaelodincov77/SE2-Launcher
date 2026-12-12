@@ -5,38 +5,45 @@ namespace SE2Launcher;
 internal sealed class MainForm : Form
 {
     private readonly Settings _settings = Settings.Load();
-    private readonly TextBox _server = new() { Width = 260 };
+    private readonly TextBox _server = new() { Width = 220, Anchor = AnchorStyles.Left | AnchorStyles.Right };
     private readonly Label _serverStatus = new() { AutoSize = true, Text = "Server: not checked" };
     private readonly Label _versions = new() { AutoSize = true };
-    private readonly Button _join = new() { Text = "Join", Width = 140, Height = 44, Font = new Font(SystemFonts.DefaultFont.FontFamily, 12f, FontStyle.Bold) };
-    private readonly Button _update = new() { Text = "Check for updates", Width = 140 };
-    private readonly Button _ping = new() { Text = "Check server", Width = 110 };
-    private readonly Button _logs = new() { Text = "Collect logs", Width = 110 };
-    private readonly Button _folder = new() { Text = "Open folder", Width = 110 };
+    private readonly Button _join = new() { Text = "Join", AutoSize = true, MinimumSize = new Size(120, 44), Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
+    private readonly Button _update = new() { Text = "Check for updates", AutoSize = true, MinimumSize = new Size(0, 44) };
+    private readonly Button _ping = new() { Text = "Check server", AutoSize = true };
+    private readonly Button _logs = new() { Text = "Collect logs", AutoSize = true, MinimumSize = new Size(0, 44) };
+    private readonly Button _folder = new() { Text = "Open folder", AutoSize = true, MinimumSize = new Size(0, 44) };
+    private readonly CheckBox _shortcut = new() { Text = "Desktop shortcut", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     private bool _busy;
 
     public MainForm(string[] args)
     {
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        Font = new Font("Segoe UI", 9.5f);
         Text = "Space Engineers 2 - Server Launcher";
         StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath); } catch { }
-        ClientSize = new Size(560, 400);
-        MinimumSize = new Size(560, 400);
-        Font = new Font("Segoe UI", 9.5f);
+        ClientSize = new Size(600, 420);
+        MinimumSize = new Size(560, 380);
 
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(10) };
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.Controls.Add(new Label { Text = "Server address:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
         top.Controls.Add(_server, 1, 0);
         top.Controls.Add(_ping, 2, 0);
         top.Controls.Add(_serverStatus, 1, 1);
         top.SetColumnSpan(_serverStatus, 2);
         top.Controls.Add(_versions, 1, 2);
-        top.SetColumnSpan(_versions, 2);
+        top.Controls.Add(_shortcut, 2, 2);
 
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 0, 10, 6) };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(10, 0, 10, 6) };
         buttons.Controls.AddRange(new Control[] { _join, _update, _logs, _folder });
-        _update.Height = _logs.Height = _folder.Height = 44;
+        _shortcut.Checked = _settings.DesktopShortcut;
+        _shortcut.CheckedChanged += (_, _) => ApplyShortcut(userChanged: true);
 
         var logBox = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 10) };
         logBox.Controls.Add(_log);
@@ -56,6 +63,7 @@ internal sealed class MainForm : Form
             Log("Launcher " + Updater.LauncherVersion.ToString(3) + "  |  patch " + (Updater.InstalledHookVersion is { Length: > 0 } v ? v : "not installed"));
             if (string.IsNullOrWhiteSpace(_server.Text)) Log("Enter the server address Mike gave you, then click Join.");
             RefreshVersions();
+            ApplyShortcut(userChanged: false);
             if (_settings.AutoCheckUpdates) await CheckUpdatesAsync(interactive: false);
             CheckForCrashes();
             if (!string.IsNullOrWhiteSpace(_server.Text)) await PingAsync();
@@ -199,6 +207,32 @@ internal sealed class MainForm : Form
             Log("Crash logs queued (" + new FileInfo(zip).Length / 1024 + " KB). They go to the server on your next join.");
         }
         catch (Exception ex) { Log("Crash check failed: " + ex.Message); }
+    }
+
+    /// <summary>Creates or removes "SE2 Launcher" on the Desktop to match the checkbox.</summary>
+    private void ApplyShortcut(bool userChanged)
+    {
+        try
+        {
+            _settings.DesktopShortcut = _shortcut.Checked;
+            _settings.Save();
+            string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SE2 Launcher.lnk");
+            string exe = Environment.ProcessPath;
+            if (_shortcut.Checked)
+            {
+                if (!userChanged && File.Exists(lnk)) return;
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                dynamic sc = shell.CreateShortcut(lnk);
+                sc.TargetPath = exe;
+                sc.WorkingDirectory = Path.GetDirectoryName(exe);
+                sc.IconLocation = exe + ",0";
+                sc.Description = "Join the Space Engineers 2 server";
+                sc.Save();
+                Log("Desktop shortcut created.");
+            }
+            else if (userChanged && File.Exists(lnk)) { File.Delete(lnk); Log("Desktop shortcut removed."); }
+        }
+        catch (Exception ex) { Log("Shortcut failed: " + ex.Message); }
     }
 
     private void CollectLogs()
