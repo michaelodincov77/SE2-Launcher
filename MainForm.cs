@@ -38,7 +38,8 @@ internal sealed class MainForm : Form
         top.Controls.Add(_serverStatus, 1, 1);
         top.SetColumnSpan(_serverStatus, 2);
         top.Controls.Add(_versions, 1, 2);
-        top.Controls.Add(_shortcut, 2, 2);
+        top.SetColumnSpan(_versions, 2);
+        top.Controls.Add(_shortcut, 1, 3);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(10, 0, 10, 6) };
         buttons.Controls.AddRange(new Control[] { _join, _update, _logs, _folder });
