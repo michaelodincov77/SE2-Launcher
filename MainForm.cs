@@ -14,7 +14,7 @@ internal sealed class MainForm : Form
     private readonly Button _logs = new() { Text = "Collect logs", AutoSize = true, MinimumSize = new Size(0, 44) };
     private readonly Button _folder = new() { Text = "Open folder", AutoSize = true, MinimumSize = new Size(0, 44) };
     private readonly CheckBox _shortcut = new() { Text = "Desktop shortcut", AutoSize = true, Anchor = AnchorStyles.Left };
-    private readonly CheckBox _showNames = new() { Text = "Show player names (F7)", AutoSize = true };
+    private readonly CheckBox _showNames = new() { Text = "Show player names (F3)", AutoSize = true };
     private readonly CheckBox _broadcast = new() { Text = "Show my name to others", AutoSize = true };
     private NamesLayer? _names;
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
@@ -226,9 +226,9 @@ private AdminOverlay? _overlay;
                 _mouseLock.Tick -= MouseLockTickHandler; _mouseLock.Tick += MouseLockTickHandler; _mouseLock.Start();
                 _overlay?.Dispose();
                 _overlay = new AdminOverlay(game, GameLauncher.LinkDir);
-                RegisterHotKey(Handle, 1, 0, 0x77); // F8
-                RegisterHotKey(Handle, 2, 0, 0x78); // F9
-                RegisterHotKey(Handle, 3, 0, 0x76); // F7: player names on/off
+                RegisterHotKey(Handle, 1, 0, 0x79); // F10: admin menu (F6-F9 belong to SE2's spectator camera)
+                // (F9 no longer taken: Alt switches between the menu and flying)
+                RegisterHotKey(Handle, 3, 0, 0x72); // F3: player names on/off
                 _names?.Dispose();
                 _names = new NamesLayer(game, GameLauncher.LinkDir);
                 _names.SetEnabled(_settings.ShowNames);

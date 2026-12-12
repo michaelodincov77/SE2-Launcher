@@ -7,7 +7,7 @@ namespace SE2Launcher;
 
 /// <summary>
 /// The in-game admin overlay: a see-through window laid over the game.
-/// F8 opens/closes it; F9 switches between clicking the overlay and flying the game with the overlay still showing.
+/// F10 opens/closes it; Alt switches between clicking the overlay and flying the game with the overlay still showing.
 /// It talks to the game through the admin-link folder (the game sends the commands to the server, which only
 /// accepts them from admins in its admins.txt).
 /// </summary>
@@ -118,7 +118,7 @@ internal sealed class AdminOverlay : Form
         FocusGame();
     }
 
-    /// <summary>F9: let the mouse and keys go to the game (fly around, card follows the crosshair) or back to the overlay.</summary>
+    /// <summary>Alt: let the mouse and keys go to the game (fly around, card follows the crosshair) or back to the overlay.</summary>
     public void ToggleInteractive()
     {
         if (!Visible) return;
@@ -278,7 +278,7 @@ internal sealed class AdminOverlay : Form
         {
             Box(g, new Rectangle(w / 2 - 200, h / 2 - 40, 400, 80));
             Txt(g, "Admin menu", _fh, Gold, w / 2 - 184, h / 2 - 30);
-            Txt(g, "You are not an admin on this server. (F8 closes this)", _f, Text1, w / 2 - 184, h / 2 + 2);
+            Txt(g, "You are not an admin on this server. (F10 closes this)", _f, Text1, w / 2 - 184, h / 2 + 2);
             return;
         }
 
@@ -298,7 +298,7 @@ internal sealed class AdminOverlay : Form
             _hits.Add((r, () => { _tab = _tab == tid ? "" : tid; _selected = null; _lastStatus = 0; })); // click the open tab again to close it
             x += r.Width + 4;
         }
-        string status = (_isAdmin == null ? "connecting to server…" : "Online " + MeFlag("online")) + "   " + (_interactive ? "Alt or Space: fly" : "tap Alt: back to the menu") + "   F8: close";
+        string status = (_isAdmin == null ? "connecting to server…" : "Online " + MeFlag("online")) + "   " + (_interactive ? "Alt or Space: fly" : "tap Alt: back to the menu") + "   F10: close";
         var ssz = TextRenderer.MeasureText(status, _fs);
         Txt(g, status, _fs, Text2, w - ssz.Width - 14, 13);
 
@@ -332,7 +332,7 @@ internal sealed class AdminOverlay : Form
 
         // bottom hints / toast
         g.FillRectangle(B(Panel), 0, h - 26, w, 26);
-        string hint = Environment.TickCount64 < _toastUntil ? _toast : _interactive ? "Tap Alt or Space: fly (overlay stays) · F8 / Esc: close · Grids tab: click a name for its card" : "Flying: tap Alt for the cursor and menu · F8: close";
+        string hint = Environment.TickCount64 < _toastUntil ? _toast : _interactive ? "Tap Alt or Space: fly (overlay stays) · F10 / Esc: close · Grids tab: click a name for its card" : "Flying: tap Alt for the cursor and menu · F10: close";
         Txt(g, hint, _fs, Environment.TickCount64 < _toastUntil ? Gold : Text2, 12, h - 21);
     }
 
