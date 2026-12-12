@@ -85,6 +85,9 @@ internal sealed class AdminOverlay : Form
     }
 
     public bool IsOpen => Visible;
+    private bool _parked;
+    private IntPtr _gw;
+    private long _gwAt;
 
     // ---------------- show / hide / click-through ----------------
 
@@ -95,6 +98,7 @@ internal sealed class AdminOverlay : Form
 
     public void ShowOverlay()
     {
+        _parked = false; Opacity = 0.9;
         Directory.CreateDirectory(Path.Combine(_link, "out"));
         File.WriteAllText(Path.Combine(_link, "overlay-on.txt"), "1");
         FitToGame();
@@ -182,6 +186,15 @@ internal sealed class AdminOverlay : Form
     private void Pump()
     {
         if (_game.HasExited) { HideOverlay(); return; }
+        // another program in front (e.g. a notepad over the game): fade the menu out and let clicks through until
+        // the game is in front again, instead of drawing over that program
+        if (_gw == IntPtr.Zero || Environment.TickCount64 - _gwAt > 2000) { _gw = GameLauncher.GameWindow(_game); _gwAt = Environment.TickCount64; }
+        IntPtr fgw = GetForegroundWindow();
+        GetWindowThreadProcessId(fgw, out uint fgPid);
+        bool gameOrUs = fgw == _gw || fgPid == (uint)Environment.ProcessId;
+        if (!gameOrUs && !_parked) { _parked = true; Opacity = 0; SetClickThrough(true); }
+        else if (gameOrUs && _parked) { _parked = false; Opacity = 0.9; SetClickThrough(!_interactive); FitToGame(); Invalidate(); }
+        if (_parked) return;
         if (Environment.TickCount64 - _lastStatus > 3000) RefreshStatus();
         if (_tab == "ores" && Environment.TickCount64 - _oreAsked > (_oreHead.StartsWith("scanning") ? 1000 : 4000)) { _oreAsked = Environment.TickCount64; Send("j.ores", OnOres); }
         SyncOreFile();
