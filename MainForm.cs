@@ -20,6 +20,7 @@ internal sealed class MainForm : Form
     {
         Text = "Space Engineers 2 - Server Launcher";
         StartPosition = FormStartPosition.CenterScreen;
+        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath); } catch { }
         ClientSize = new Size(560, 400);
         MinimumSize = new Size(560, 400);
         Font = new Font("Segoe UI", 9.5f);

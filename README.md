@@ -1,3 +1,5 @@
+<img src="logo.png" width="96" align="right">
+
 # SE2 Launcher
 
 A small Windows launcher for joining a community **Space Engineers 2** test server.
