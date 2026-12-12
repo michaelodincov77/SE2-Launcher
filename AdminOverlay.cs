@@ -373,9 +373,10 @@ internal sealed class AdminOverlay : Form
             string[] p = row.Split('|');
             if (p.Length < 4) continue;
             string label = p[0], online = p[1], admin = p[2], shown = label; // the server sends the Steam name here
+            bool owner = p.Length > 4 && p[4] == "1";
             g.DrawLine(P(Line), x, ry, x + w, ry);
             Txt(g, Trim(shown, 22), _fb, Text1, x + 12, ry + 6);
-            Txt(g, (online == "1" ? "online" : "offline") + (admin == "1" ? " · admin" : ""), _fs, admin == "1" ? Gold : Text2, x + 160, ry + 8);
+            Txt(g, (online == "1" ? "online" : "offline") + (owner ? " · owner" : admin == "1" ? " · admin" : ""), _fs, admin == "1" ? Gold : Text2, x + 200, ry + 8);
             int bx = x + 10, by = ry + 30;
             string who = label;
             if (online == "1")
@@ -383,12 +384,12 @@ internal sealed class AdminOverlay : Form
                 bx = Btn(g, bx, by, "Go to", Text1, () => Do("tp me " + who));
                 bx = Btn(g, bx, by, "Bring here", Text1, () => Do("tp " + who + " me"));
             }
-            bx = Btn(g, bx, by, admin == "1" ? "Remove admin" : "Make admin", Gold, () =>
+            if (!owner) bx = Btn(g, bx, by, admin == "1" ? "Remove admin" : "Make admin", Gold, () =>
             {
                 if (MessageBox.Show(this, (admin == "1" ? "Take admin away from " : "Make ") + who + (admin == "1" ? "?" : " an admin?"), "Admins", MessageBoxButtons.YesNo) == DialogResult.Yes)
                     Do("admin " + (admin == "1" ? "remove " : "add ") + who);
             });
-            if (kickban && online == "1")
+            if (kickban && online == "1" && !owner)
             {
                 bx = Btn(g, bx, by, "Kick", Red, () => { if (MessageBox.Show(this, "Kick " + who + "?", "Kick", MessageBoxButtons.YesNo) == DialogResult.Yes) Do("kick " + who); });
                 bx = Btn(g, bx, by, "Ban", Red, () => { if (MessageBox.Show(this, "Ban " + who + "? They can't join until unbanned.", "Ban", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) Do("ban " + who); });
