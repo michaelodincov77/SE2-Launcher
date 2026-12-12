@@ -14,6 +14,9 @@ internal sealed class MainForm : Form
     private readonly Button _logs = new() { Text = "Collect logs", AutoSize = true, MinimumSize = new Size(0, 44) };
     private readonly Button _folder = new() { Text = "Open folder", AutoSize = true, MinimumSize = new Size(0, 44) };
     private readonly CheckBox _shortcut = new() { Text = "Desktop shortcut", AutoSize = true, Anchor = AnchorStyles.Left };
+    private readonly CheckBox _showNames = new() { Text = "Show player names (F7)", AutoSize = true };
+    private readonly CheckBox _broadcast = new() { Text = "Show my name to others", AutoSize = true };
+    private NamesLayer? _names;
     private readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window };
     private bool _busy;
 
@@ -40,11 +43,22 @@ internal sealed class MainForm : Form
         top.Controls.Add(_versions, 1, 2);
         top.SetColumnSpan(_versions, 2);
         top.Controls.Add(_shortcut, 1, 3);
+        var nameRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Anchor = AnchorStyles.Left };
+        nameRow.Controls.AddRange(new Control[] { _showNames });
+        top.Controls.Add(nameRow, 1, 4);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(10, 0, 10, 6) };
         buttons.Controls.AddRange(new Control[] { _join, _update, _logs, _folder });
         _shortcut.Checked = _settings.DesktopShortcut;
         _shortcut.CheckedChanged += (_, _) => ApplyShortcut(userChanged: true);
+        _showNames.Checked = _settings.ShowNames;
+        _broadcast.Checked = _settings.BroadcastName;
+        _showNames.CheckedChanged += (_, _) => { _settings.ShowNames = _showNames.Checked; _settings.Save(); _names?.SetEnabled(_showNames.Checked); };
+        _broadcast.CheckedChanged += (_, _) =>
+        {
+            _settings.BroadcastName = _broadcast.Checked; _settings.Save();
+            if (_names != null) { try { GameLauncher.SendCommand("pub.broadcast " + (_broadcast.Checked ? "on" : "off")); } catch { } }
+        };
 
         var logBox = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 10) };
         logBox.Controls.Add(_log);
@@ -142,6 +156,58 @@ internal sealed class MainForm : Form
         catch (Exception ex) { _serverStatus.ForeColor = Color.DarkOrange; _serverStatus.Text = "Server: check failed (" + ex.Message + ")"; }
     }
 
+private AdminOverlay? _overlay;
+
+    // Keeps the mouse inside the game window while the game is in front: in windowed/borderless mode SE2 lets the
+    // hidden cursor slide onto another monitor when you spin around. Released when anything else is in front.
+    private readonly System.Windows.Forms.Timer _mouseLock = new() { Interval = 100 };
+    private Process? _gameProc;
+    private bool _clipped;
+
+    private void MouseLockTickHandler(object? s, EventArgs e) => MouseLockTick();
+
+    private void MouseLockTick()
+    {
+        try
+        {
+            IntPtr gw = _gameProc == null || _gameProc.HasExited ? IntPtr.Zero : GameLauncher.GameWindow(_gameProc);
+            bool want = gw != IntPtr.Zero && GetForegroundWindow() == gw && !IsIconic(gw);
+            if (want && GetClientRect(gw, out RECT rc))
+            {
+                var tl = new POINT(); ClientToScreen(gw, ref tl);
+                var r = new RECT { Left = tl.X, Top = tl.Y, Right = tl.X + rc.Right, Bottom = tl.Y + rc.Bottom };
+                ClipCursor(ref r);
+                _clipped = true;
+            }
+            else if (_clipped) { ClipCursor(IntPtr.Zero); _clipped = false; }
+        }
+        catch { }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ClipCursor(ref RECT r);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ClipCursor(IntPtr r);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out RECT r);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref POINT p);
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0312 && _overlay != null) // WM_HOTKEY
+        {
+            if (m.WParam == (IntPtr)1) _overlay.Toggle();
+            else if (m.WParam == (IntPtr)2) _overlay.ToggleInteractive();
+            else if (m.WParam == (IntPtr)3) _showNames.Checked = !_showNames.Checked;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr h, int id);
+
     private async Task JoinAsync()
     {
         if (_busy) return;
@@ -156,9 +222,23 @@ internal sealed class MainForm : Form
             if (game != null)
             {
                 game.EnableRaisingEvents = true;
+                _gameProc = game;
+                _mouseLock.Tick -= MouseLockTickHandler; _mouseLock.Tick += MouseLockTickHandler; _mouseLock.Start();
+                _overlay?.Dispose();
+                _overlay = new AdminOverlay(game, GameLauncher.LinkDir);
+                RegisterHotKey(Handle, 1, 0, 0x77); // F8
+                RegisterHotKey(Handle, 2, 0, 0x78); // F9
+                RegisterHotKey(Handle, 3, 0, 0x76); // F7: player names on/off
+                _names?.Dispose();
+                _names = new NamesLayer(game, GameLauncher.LinkDir);
+                _names.SetEnabled(_settings.ShowNames);
                 game.Exited += (_, _) => BeginInvoke(() =>
                 {
                     Log("Space Engineers 2 closed.");
+                    UnregisterHotKey(Handle, 1); UnregisterHotKey(Handle, 2); UnregisterHotKey(Handle, 3);
+                    _names?.SetEnabled(false); _names?.Dispose(); _names = null;
+                    _mouseLock.Stop(); if (_clipped) { ClipCursor(IntPtr.Zero); _clipped = false; }
+                    _overlay?.HideOverlay();
                     CheckForCrashes();
                 });
             }

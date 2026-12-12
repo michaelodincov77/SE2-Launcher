@@ -16,6 +16,8 @@ internal sealed class Settings
     public string Server { get; set; } = "";
     public bool AutoCheckUpdates { get; set; } = true;
     public bool DesktopShortcut { get; set; } = true;
+    public bool ShowNames { get; set; } = true;
+    public bool BroadcastName { get; set; } = true;
     /// <summary>"ask", "always" or "never": whether crash logs are queued for sending to the server.</summary>
     public string CrashReports { get; set; } = "ask";
     public DateTime LastCrashScanUtc { get; set; } = DateTime.MinValue;
@@ -170,6 +172,33 @@ internal static class GameLauncher
         return null;
     }
 
+    public static string LinkDir => Path.Combine(Updater.Root, "admin-link");
+
+    /// <summary>
+    /// The game's window. The process the launcher starts is a small wrapper that starts the real game, which owns the window.
+    /// </summary>
+    public static IntPtr GameWindow(Process started)
+    {
+        try { started.Refresh(); if (!started.HasExited && started.MainWindowHandle != IntPtr.Zero) return started.MainWindowHandle; } catch { }
+        foreach (Process p in Process.GetProcessesByName("SpaceEngineers2"))
+        {
+            try { if (p.MainWindowHandle != IntPtr.Zero) return p.MainWindowHandle; } catch { }
+            finally { p.Dispose(); }
+        }
+        return IntPtr.Zero;
+    }
+
+    /// <summary>Hands one command to the game, which sends it to the server.</summary>
+    public static void SendCommand(string cmd)
+    {
+        string outDir = Path.Combine(LinkDir, "out");
+        Directory.CreateDirectory(outDir);
+        int id = 900000 + Random.Shared.Next(99999);
+        string tmp = Path.Combine(outDir, id + ".tmp");
+        File.WriteAllText(tmp, cmd);
+        File.Move(tmp, Path.Combine(outDir, id + ".cmd"), true);
+    }
+
     public static Process Join(string server)
     {
         if (!IsSteamRunning()) throw new InvalidOperationException("Steam is not running. Start Steam, log in, then try again.");
@@ -194,6 +223,9 @@ internal static class GameLauncher
         psi.Environment["SE2HOOK_CONNECT"] = server;
         psi.Environment["SE2HOOK_NETFIX"] = "1";
         psi.Environment["SE2HOOK_OUTBOX"] = CrashReports.Outbox;
+        Directory.CreateDirectory(LinkDir);
+        foreach (string old in new[] { "in", "out" }) { try { Directory.Delete(Path.Combine(LinkDir, old), true); } catch { } }
+        psi.Environment["SE2HOOK_LINK"] = LinkDir;
         Process p = Process.Start(psi);
         File.AppendAllText(Path.Combine(Updater.Root, "join-history.txt"), $"joined {server} at {DateTime.Now:o} (patch {Updater.InstalledHookVersion})\r\n");
         return p;
