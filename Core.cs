@@ -86,7 +86,7 @@ internal static class Updater
     }
 
     public static bool HookNeedsUpdate(Release r) =>
-        r.HookUrl != null && (!File.Exists(Path.Combine(HookDir, "SE2Hook.dll")) || InstalledHookVersion != r.Tag);
+        r.HookUrl != null && (!File.Exists(Path.Combine(HookDir, "SE2Hook.dll")) || ParseVersion(InstalledHookVersion) < r.Version);
 
     public static bool LauncherNeedsUpdate(Release r) => r.ExeUrl != null && r.Version > LauncherVersion;
 
