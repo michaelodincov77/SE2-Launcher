@@ -324,7 +324,7 @@ internal sealed class AdminOverlay : Form
 
     private void DrawCard(Graphics g, Tag t, int x, int y)
     {
-        const int W = 340;
+        const int W = 430;
         string[] info = _cardInfo.Split('|');
         bool have = info.Length >= 4;
         int h = 150;
@@ -345,6 +345,12 @@ internal sealed class AdminOverlay : Form
         int bx = x + 10, by = y + h - 36;
         Tag tt = t;
         bx = Btn(g, bx, by, "Go there", Text1, () => Do("tp me " + tt.Key));
+        bx = Btn(g, bx, by, "Take it", Gold, () => Do("givegrid " + tt.Key + " me"));
+        bx = Btn(g, bx, by, "Give to…", Gold, () =>
+        {
+            string? who = Prompt("Give this grid to which player? (their name as shown in Players)", "");
+            if (!string.IsNullOrWhiteSpace(who)) Do("givegrid " + tt.Key + " " + who.Trim());
+        });
         bx = Btn(g, bx, by, "Delete grid", Red, () =>
         {
             string what = have ? info[0] + " (" + info[3] + " blocks, owner " + info[1] + ")" : tt.Name;
