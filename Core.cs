@@ -14,6 +14,10 @@ namespace SE2Launcher;
 internal sealed class Settings
 {
     public string Server { get; set; } = "";
+    /// <summary>Saved servers, picked by name. A cluster (several sector servers) is saved once: any of its addresses works.</summary>
+    public List<SavedServer> Servers { get; set; } = new();
+    /// <summary>Hide the server address on screen (for streaming and screenshots).</summary>
+    public bool HideAddress { get; set; }
     public bool AutoCheckUpdates { get; set; } = true;
     public bool DesktopShortcut { get; set; } = true;
     public bool ShowNames { get; set; } = true;
@@ -33,6 +37,8 @@ internal sealed class Settings
 
     public void Save() => File.WriteAllText(PathOf, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
 }
+
+internal sealed class SavedServer { public string Name { get; set; } = ""; public string Address { get; set; } = ""; public override string ToString() => Name; }
 
 /// <summary>Checks GitHub releases and installs launcher + hook updates.</summary>
 internal static class Updater

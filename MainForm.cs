@@ -7,6 +7,10 @@ internal sealed class MainForm : Form
     private readonly Settings _settings = Settings.Load();
     private readonly TextBox _server = new() { Width = 220, Anchor = AnchorStyles.Left | AnchorStyles.Right };
     private readonly Label _serverStatus = new() { AutoSize = true, Text = "Server: not checked" };
+    private readonly ComboBox _pick = new() { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    private readonly Button _saveAs = new() { Text = "Save as...", AutoSize = true };
+    private readonly Button _remove = new() { Text = "Remove", AutoSize = true };
+    private readonly CheckBox _hide = new() { Text = "Hide address", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Label _versions = new() { AutoSize = true };
     private readonly Button _join = new() { Text = "Join", AutoSize = true, MinimumSize = new Size(120, 44), Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
     private readonly Button _update = new() { Text = "Check for updates", AutoSize = true, MinimumSize = new Size(0, 44) };
@@ -35,17 +39,23 @@ internal sealed class MainForm : Form
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        top.Controls.Add(new Label { Text = "Server address:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
-        top.Controls.Add(_server, 1, 0);
-        top.Controls.Add(_ping, 2, 0);
-        top.Controls.Add(_serverStatus, 1, 1);
+        top.Controls.Add(new Label { Text = "Server:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        top.Controls.Add(_pick, 1, 0);
+        var pickButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        pickButtons.Controls.AddRange(new Control[] { _saveAs, _remove });
+        top.Controls.Add(pickButtons, 2, 0);
+        top.Controls.Add(new Label { Text = "Address:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        top.Controls.Add(_server, 1, 1);
+        top.Controls.Add(_ping, 2, 1);
+        top.Controls.Add(_hide, 1, 2);
+        top.Controls.Add(_serverStatus, 1, 3);
         top.SetColumnSpan(_serverStatus, 2);
-        top.Controls.Add(_versions, 1, 2);
+        top.Controls.Add(_versions, 1, 4);
         top.SetColumnSpan(_versions, 2);
-        top.Controls.Add(_shortcut, 1, 3);
+        top.Controls.Add(_shortcut, 1, 5);
         var nameRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Anchor = AnchorStyles.Left };
         nameRow.Controls.AddRange(new Control[] { _showNames });
-        top.Controls.Add(nameRow, 1, 4);
+        top.Controls.Add(nameRow, 1, 6);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(10, 0, 10, 6) };
         buttons.Controls.AddRange(new Control[] { _join, _update, _logs, _folder });
@@ -68,6 +78,21 @@ internal sealed class MainForm : Form
 
         _server.Text = args.FirstOrDefault(a => !a.StartsWith('-')) ?? _settings.Server;
         _server.Leave += (_, _) => SaveServer();
+        _hide.Checked = _settings.HideAddress; _server.UseSystemPasswordChar = _hide.Checked;
+        _hide.CheckedChanged += (_, _) => { _server.UseSystemPasswordChar = _hide.Checked; _settings.HideAddress = _hide.Checked; SaveServer(); };
+        FillPicker();
+        _pick.SelectedIndexChanged += async (_, _) =>
+        {
+            if (_pick.SelectedItem is not SavedServer s || s.Address == _server.Text.Trim()) return;
+            _server.Text = s.Address; SaveServer(); await PingAsync();
+        };
+        _saveAs.Click += (_, _) => SaveAsServer();
+        _remove.Click += (_, _) =>
+        {
+            if (_pick.SelectedItem is not SavedServer s) return;
+            if (MessageBox.Show(this, "Remove \"" + s.Name + "\" from your list?", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            _settings.Servers.Remove(s); SaveServer(); FillPicker();
+        };
         _join.Click += async (_, _) => await JoinAsync();
         _update.Click += async (_, _) => await CheckUpdatesAsync(interactive: true);
         _ping.Click += async (_, _) => await PingAsync();
@@ -76,7 +101,7 @@ internal sealed class MainForm : Form
         Shown += async (_, _) =>
         {
             Log("Launcher " + Updater.LauncherVersion.ToString(3) + "  |  patch " + (Updater.InstalledHookVersion is { Length: > 0 } v ? v : "not installed"));
-            if (string.IsNullOrWhiteSpace(_server.Text)) Log("Enter the server address Mike gave you, then click Join.");
+            if (string.IsNullOrWhiteSpace(_server.Text)) Log("Enter the server address Mike gave you, click Save as... to give it a name, then click Join.");
             RefreshVersions();
             ApplyShortcut(userChanged: false);
             if (_settings.AutoCheckUpdates) await CheckUpdatesAsync(interactive: false);
@@ -98,6 +123,42 @@ internal sealed class MainForm : Form
     {
         _settings.Server = _server.Text.Trim();
         try { _settings.Save(); } catch { }
+    }
+
+    // the saved-server list; the entry matching the current address is selected
+    private void FillPicker()
+    {
+        _pick.BeginUpdate(); _pick.Items.Clear();
+        foreach (SavedServer s in _settings.Servers) _pick.Items.Add(s);
+        _pick.EndUpdate();
+        _pick.SelectedItem = _settings.Servers.FirstOrDefault(s => s.Address == _server.Text.Trim());
+        _remove.Enabled = _pick.Items.Count > 0;
+    }
+
+    private void SaveAsServer()
+    {
+        string addr = _server.Text.Trim();
+        if (addr.Length == 0) { MessageBox.Show(this, "Enter the server address first.", Text); return; }
+        string name = Ask("Name for this server (for example the cluster's name):", (_pick.SelectedItem as SavedServer)?.Name ?? "");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        SavedServer s = _settings.Servers.FirstOrDefault(x => x.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (s == null) _settings.Servers.Add(s = new SavedServer { Name = name.Trim() });
+        s.Address = addr; SaveServer(); FillPicker();
+        Log("Saved \"" + s.Name + "\" in your server list.");
+    }
+
+    private string Ask(string question, string value)
+    {
+        using var f = new Form { Text = Text, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12), Font = Font };
+        var box = new TextBox { Text = value, Width = 320 };
+        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var p = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
+        var b = new FlowLayoutPanel { AutoSize = true };
+        b.Controls.AddRange(new Control[] { ok, cancel });
+        p.Controls.AddRange(new Control[] { new Label { Text = question, AutoSize = true }, box, b });
+        f.Controls.Add(p); f.AcceptButton = ok; f.CancelButton = cancel;
+        return f.ShowDialog(this) == DialogResult.OK ? box.Text : null;
     }
 
     private void SetBusy(bool busy)
