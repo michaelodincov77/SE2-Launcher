@@ -10,6 +10,8 @@ internal sealed class MainForm : Form
     private readonly ComboBox _pick = new() { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right };
     private readonly Button _saveAs = new() { Text = "Save as...", AutoSize = true };
     private readonly Button _remove = new() { Text = "Remove", AutoSize = true };
+    private readonly ComboBox _sectorPick = new() { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right, Visible = false };
+    private readonly Label _sectorLabel = new() { Text = "Join:", AutoSize = true, Anchor = AnchorStyles.Left, Visible = false };
     private readonly CheckBox _hide = new() { Text = "Hide address", AutoSize = true, Anchor = AnchorStyles.Left };
     private readonly Label _versions = new() { AutoSize = true };
     private readonly Button _join = new() { Text = "Join", AutoSize = true, MinimumSize = new Size(120, 44), Font = new Font("Segoe UI", 12f, FontStyle.Bold) };
@@ -47,15 +49,17 @@ internal sealed class MainForm : Form
         top.Controls.Add(new Label { Text = "Address:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
         top.Controls.Add(_server, 1, 1);
         top.Controls.Add(_ping, 2, 1);
-        top.Controls.Add(_hide, 1, 2);
-        top.Controls.Add(_serverStatus, 1, 3);
+        top.Controls.Add(_sectorLabel, 0, 2);
+        top.Controls.Add(_sectorPick, 1, 2);
+        top.Controls.Add(_hide, 1, 3);
+        top.Controls.Add(_serverStatus, 1, 4);
         top.SetColumnSpan(_serverStatus, 2);
-        top.Controls.Add(_versions, 1, 4);
+        top.Controls.Add(_versions, 1, 5);
         top.SetColumnSpan(_versions, 2);
-        top.Controls.Add(_shortcut, 1, 5);
+        top.Controls.Add(_shortcut, 1, 6);
         var nameRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Anchor = AnchorStyles.Left };
         nameRow.Controls.AddRange(new Control[] { _showNames });
-        top.Controls.Add(nameRow, 1, 6);
+        top.Controls.Add(nameRow, 1, 7);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(10, 0, 10, 6) };
         buttons.Controls.AddRange(new Control[] { _join, _update, _logs, _folder });
@@ -78,6 +82,7 @@ internal sealed class MainForm : Form
 
         _server.Text = args.FirstOrDefault(a => !a.StartsWith('-')) ?? _settings.Server;
         _server.Leave += (_, _) => SaveServer();
+        _server.TextChanged += (_, _) => { _sectorPick.Visible = _sectorLabel.Visible = false; };
         _hide.Checked = _settings.HideAddress; _server.UseSystemPasswordChar = _hide.Checked;
         _hide.CheckedChanged += (_, _) => { _server.UseSystemPasswordChar = _hide.Checked; _settings.HideAddress = _hide.Checked; SaveServer(); };
         FillPicker();
@@ -201,6 +206,47 @@ internal sealed class MainForm : Form
         finally { SetBusy(false); RefreshVersions(); }
     }
 
+    /// <summary>One thing to join on the address: a single server, or a cluster of sector servers shown as one entry
+    /// that always joins at its front door (the lowest port), never at a sector the player picks.</summary>
+    private sealed record ServerItem(string Label, int Port);
+
+    /// <summary>Ask the usual game ports on this address (27015-27059) and list what answers. Servers in the same
+    /// block of ten ports are one cluster.</summary>
+    private async Task ScanServersAsync()
+    {
+        (string host, int port) = ServerProbe.Split(_server.Text);
+        if (string.IsNullOrWhiteSpace(host)) return;
+        var ports = Enumerable.Range(27015, 45).Append(port).Distinct();
+        var tasks = ports.Select(async p =>
+        {
+            try { var i = await ServerProbe.QueryAsync(host + ":" + p); return i.Online ? (p, i) : (p, (ServerProbe.Info)null); }
+            catch { return (p, (ServerProbe.Info)null); }
+        }).ToList();
+        var up = (await Task.WhenAll(tasks)).Where(x => x.Item2 != null).OrderBy(x => x.p).ToList();
+        if (ServerProbe.Split(_server.Text) != (host, port)) return;   // address changed while asking
+        var items = new List<ServerItem>();
+        foreach (var g in up.GroupBy(x => x.p / 10))
+        {
+            var list = g.ToList();
+            if (list.Count == 1) { var (p, i) = list[0]; items.Add(new ServerItem($"{i.Name}   ({i.Players}/{i.MaxPlayers} players)", p)); continue; }
+            int players = list.Sum(x => x.Item2.Players), max = list.Sum(x => x.Item2.MaxPlayers);
+            items.Add(new ServerItem($"{list[0].Item2.Name} cluster, {list.Count} sectors   ({players}/{max} players)", list[0].p));
+        }
+        _sectorPick.BeginUpdate(); _sectorPick.Items.Clear();
+        foreach (ServerItem s in items) _sectorPick.Items.Add(s);
+        _sectorPick.EndUpdate();
+        bool show = items.Count > 0;
+        _sectorPick.Visible = _sectorLabel.Visible = show;
+        if (show) _sectorPick.SelectedItem = items.FirstOrDefault(s => s.Port / 10 == port / 10) ?? items[0];
+    }
+    /// <summary>The address to join: the typed host with the picked server's port.</summary>
+    private string JoinAddress()
+    {
+        string typed = _server.Text.Trim();
+        if (!_sectorPick.Visible || _sectorPick.SelectedItem is not ServerItem s) return typed;
+        return ServerProbe.Split(typed).host + ":" + s.Port;
+    }
+
     private async Task PingAsync()
     {
         SaveServer();
@@ -213,6 +259,7 @@ internal sealed class MainForm : Form
             _serverStatus.Text = info.Online
                 ? $"Server: ONLINE  {info.Players}/{info.MaxPlayers} players  ({info.PingMs} ms)"
                 : "Server: no answer (it may be down, or your network blocks the check; you can still try Join)";
+            await ScanServersAsync();
         }
         catch (Exception ex) { _serverStatus.ForeColor = Color.DarkOrange; _serverStatus.Text = "Server: check failed (" + ex.Message + ")"; }
     }
@@ -277,7 +324,7 @@ private AdminOverlay? _overlay;
         if (!File.Exists(Path.Combine(Updater.HookDir, "SE2Hook.dll"))) await CheckUpdatesAsync(interactive: false);
         try
         {
-            Process game = GameLauncher.Join(_server.Text.Trim());
+            Process game = GameLauncher.Join(JoinAddress());
             Log("Space Engineers 2 is starting. Loading into the server takes 1-3 minutes, then the world can take another 10-30 seconds to appear.");
             if (CrashReports.Pending > 0) Log(CrashReports.Pending + " crash report(s) will be sent to the server about a minute after you are in.");
             if (game != null)
