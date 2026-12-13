@@ -34,8 +34,8 @@ internal sealed class MainForm : Form
         Text = "Space Engineers 2 - Server Launcher";
         StartPosition = FormStartPosition.CenterScreen;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath); } catch { }
-        ClientSize = new Size(600, 420);
-        MinimumSize = new Size(560, 380);
+        ClientSize = new Size(700, 440);
+        MinimumSize = new Size(640, 400);
 
         var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(10) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -48,18 +48,21 @@ internal sealed class MainForm : Form
         top.Controls.Add(pickButtons, 2, 0);
         top.Controls.Add(new Label { Text = "Address:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
         top.Controls.Add(_server, 1, 1);
-        top.Controls.Add(_ping, 2, 1);
+        var addrButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        _hide.Margin = new Padding(8, 6, 0, 0);
+        addrButtons.Controls.AddRange(new Control[] { _ping, _hide });
+        top.Controls.Add(addrButtons, 2, 1);
         top.Controls.Add(_sectorLabel, 0, 2);
         top.Controls.Add(_sectorPick, 1, 2);
-        top.Controls.Add(_hide, 1, 3);
-        top.Controls.Add(_serverStatus, 1, 4);
+        top.SetColumnSpan(_sectorPick, 2);
+        top.Controls.Add(_serverStatus, 1, 3);
         top.SetColumnSpan(_serverStatus, 2);
-        top.Controls.Add(_versions, 1, 5);
+        top.Controls.Add(_versions, 1, 4);
         top.SetColumnSpan(_versions, 2);
-        top.Controls.Add(_shortcut, 1, 6);
+        top.Controls.Add(_shortcut, 1, 5);
         var nameRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), Anchor = AnchorStyles.Left };
         nameRow.Controls.AddRange(new Control[] { _showNames });
-        top.Controls.Add(nameRow, 1, 7);
+        top.Controls.Add(nameRow, 1, 6);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(10, 0, 10, 6) };
         buttons.Controls.AddRange(new Control[] { _join, _update, _logs, _folder });
@@ -208,7 +211,10 @@ internal sealed class MainForm : Form
 
     /// <summary>One thing to join on the address: a single server, or a cluster of sector servers shown as one entry
     /// that always joins at its front door (the lowest port), never at a sector the player picks.</summary>
-    private sealed record ServerItem(string Label, int Port);
+    private sealed record ServerItem(string Label, int Port)
+    {
+        public override string ToString() => Label;
+    }
 
     /// <summary>Ask the usual game ports on this address (27015-27059) and list what answers. Servers in the same
     /// block of ten ports are one cluster.</summary>
@@ -235,6 +241,7 @@ internal sealed class MainForm : Form
         _sectorPick.BeginUpdate(); _sectorPick.Items.Clear();
         foreach (ServerItem s in items) _sectorPick.Items.Add(s);
         _sectorPick.EndUpdate();
+        _sectorPick.DropDownWidth = Math.Max(_sectorPick.Width, items.Count == 0 ? 0 : items.Max(s => TextRenderer.MeasureText(s.Label, _sectorPick.Font).Width) + 30);
         bool show = items.Count > 0;
         _sectorPick.Visible = _sectorLabel.Visible = show;
         if (show) _sectorPick.SelectedItem = items.FirstOrDefault(s => s.Port / 10 == port / 10) ?? items[0];
