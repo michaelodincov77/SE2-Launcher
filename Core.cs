@@ -18,6 +18,8 @@ internal sealed class Settings
     public List<SavedServer> Servers { get; set; } = new();
     /// <summary>Hide the server address on screen (for streaming and screenshots).</summary>
     public bool HideAddress { get; set; }
+    /// <summary>Port of the last server picked in the Join list (0 = none yet).</summary>
+    public int JoinPort { get; set; }
     public bool AutoCheckUpdates { get; set; } = true;
     public bool DesktopShortcut { get; set; } = true;
     public bool ShowNames { get; set; } = true;

@@ -14,6 +14,7 @@ namespace SE2Launcher;
 internal sealed class AdminOverlay : Form
 {
     private const int KeyColor = 0x010203;
+    private int _actionsEnd;   // right edge of the action buttons, measured on the last frame
     private static readonly Color Key = Color.FromArgb(1, 2, 3);
     private static readonly Color Panel = Color.FromArgb(14, 16, 21);
     private static readonly Color Line = Color.FromArgb(48, 52, 60);
@@ -283,10 +284,13 @@ internal sealed class AdminOverlay : Form
         }
 
         // top bar
-        g.FillRectangle(B(Panel), 0, 0, w, 40);
-        g.DrawLine(P(Color.FromArgb(120, Gold)), 0, 40, w, 40);
-        Txt(g, "SE2 ADMIN", _fb, Gold, 14, 11);
         int x = 120;
+        int tabsEnd = x;
+        foreach (var (_, label) in new[] { ("look", "Look at"), ("grids", "Grids"), ("players", "Players"), ("bodies", "Bodies"), ("ores", "Ores"), ("log", "Log") })
+            tabsEnd += TextRenderer.MeasureText(label, _f).Width + 24;
+        g.FillRectangle(B(Panel), 0, 0, tabsEnd, 40);
+        g.DrawLine(P(Color.FromArgb(120, Gold)), 0, 40, tabsEnd, 40);
+        Txt(g, "SE2 ADMIN", _fb, Gold, 14, 11);
         foreach (var (id, label) in new[] { ("look", "Look at"), ("grids", "Grids"), ("players", "Players"), ("bodies", "Bodies"), ("ores", "Ores"), ("log", "Log") })
         {
             var sz = TextRenderer.MeasureText(label, _f);
@@ -300,11 +304,13 @@ internal sealed class AdminOverlay : Form
         }
         string status = (_isAdmin == null ? "connecting to server…" : "Online " + MeFlag("online")) + "   " + (_interactive ? "Alt or Space: fly" : "tap Alt: back to the menu") + "   F10: close";
         var ssz = TextRenderer.MeasureText(status, _fs);
+        g.FillRectangle(B(Panel), w - ssz.Width - 28, 0, ssz.Width + 28, 40);
+        g.DrawLine(P(Color.FromArgb(120, Gold)), w - ssz.Width - 28, 40, w, 40);
         Txt(g, status, _fs, Text2, w - ssz.Width - 14, 13);
 
         // action bar
-        g.FillRectangle(B(Color.FromArgb(10, 12, 16)), 0, 41, w, 30);
         x = 10;
+        if (_actionsEnd > 0) g.FillRectangle(B(Color.FromArgb(10, 12, 16)), 0, 41, _actionsEnd, 30);
         bool creative = MeFlag("creative") == "1", god = MeFlag("god") == "1", kickban = MeFlag("kickban") == "1";
         x = Btn(g, x, 44, "Creative: " + (creative ? "ON" : "OFF"), creative ? Gold : Text1, () => Do("creative me " + (creative ? "off" : "on")));
         x = Btn(g, x, 44, "God: " + (god ? "ON" : "OFF"), god ? Gold : Text1, () => Do("god me " + (god ? "off" : "on")));
@@ -312,6 +318,7 @@ internal sealed class AdminOverlay : Form
         x = Btn(g, x, 44, "Restart…", Text1, AskRestart);
         x = Btn(g, x, 44, "Message all…", Text1, AskMessage);
         x = Btn(g, x, 44, "Kick/Ban: " + (kickban ? "ON" : "OFF"), kickban ? Red : Text2, () => Do("kickban " + (kickban ? "off" : "on")));
+        _actionsEnd = x + 6;
 
         // tab content
         if (_tab == "players") DrawPlayers(g, 12, 84, Math.Min(460, w - 24));

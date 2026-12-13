@@ -86,6 +86,7 @@ internal sealed class MainForm : Form
         _server.Text = args.FirstOrDefault(a => !a.StartsWith('-')) ?? _settings.Server;
         _server.Leave += (_, _) => SaveServer();
         _server.TextChanged += (_, _) => { _sectorPick.Visible = _sectorLabel.Visible = false; };
+        _sectorPick.SelectionChangeCommitted += (_, _) => { if (_sectorPick.SelectedItem is ServerItem s) { _settings.JoinPort = s.Port; _settings.Save(); } ShowPicked(); };
         _hide.Checked = _settings.HideAddress; _server.UseSystemPasswordChar = _hide.Checked;
         _hide.CheckedChanged += (_, _) => { _server.UseSystemPasswordChar = _hide.Checked; _settings.HideAddress = _hide.Checked; SaveServer(); };
         FillPicker();
@@ -211,7 +212,7 @@ internal sealed class MainForm : Form
 
     /// <summary>One thing to join on the address: a single server, or a cluster of sector servers shown as one entry
     /// that always joins at its front door (the lowest port), never at a sector the player picks.</summary>
-    private sealed record ServerItem(string Label, int Port)
+    private sealed record ServerItem(string Label, int Port, int Players = 0, int Max = 0, int Sectors = 1)
     {
         public override string ToString() => Label;
     }
@@ -234,9 +235,9 @@ internal sealed class MainForm : Form
         foreach (var g in up.GroupBy(x => x.p / 10))
         {
             var list = g.ToList();
-            if (list.Count == 1) { var (p, i) = list[0]; items.Add(new ServerItem($"{i.Name}   ({i.Players}/{i.MaxPlayers} players)", p)); continue; }
+            if (list.Count == 1) { var (p, i) = list[0]; items.Add(new ServerItem($"{i.Name}   ({i.Players}/{i.MaxPlayers} players)", p, i.Players, i.MaxPlayers)); continue; }
             int players = list.Sum(x => x.Item2.Players), max = list.Sum(x => x.Item2.MaxPlayers);
-            items.Add(new ServerItem($"{list[0].Item2.Name} cluster, {list.Count} sectors   ({players}/{max} players)", list[0].p));
+            items.Add(new ServerItem($"{list[0].Item2.Name} cluster, {list.Count} sectors   ({players}/{max} players)", list[0].p, players, max, list.Count));
         }
         _sectorPick.BeginUpdate(); _sectorPick.Items.Clear();
         foreach (ServerItem s in items) _sectorPick.Items.Add(s);
@@ -244,7 +245,25 @@ internal sealed class MainForm : Form
         _sectorPick.DropDownWidth = Math.Max(_sectorPick.Width, items.Count == 0 ? 0 : items.Max(s => TextRenderer.MeasureText(s.Label, _sectorPick.Font).Width) + 30);
         bool show = items.Count > 0;
         _sectorPick.Visible = _sectorLabel.Visible = show;
-        if (show) _sectorPick.SelectedItem = items.FirstOrDefault(s => s.Port / 10 == port / 10) ?? items[0];
+        if (show)
+        {
+            // an explicit port in the address wins, then the last pick, then a cluster, then whatever answered first
+            bool typedPort = _server.Text.Trim().Contains(':');
+            _sectorPick.SelectedItem = (typedPort ? items.FirstOrDefault(s => s.Port / 10 == port / 10) : null)
+                ?? items.FirstOrDefault(s => s.Port == _settings.JoinPort)
+                ?? items.Where(s => s.Sectors > 1).OrderByDescending(s => s.Sectors).FirstOrDefault()
+                ?? items[0];
+            ShowPicked();
+        }
+    }
+
+    /// <summary>The status line follows the Join pick, so it never describes a different server than the one you join.</summary>
+    private void ShowPicked()
+    {
+        if (!_sectorPick.Visible || _sectorPick.SelectedItem is not ServerItem s) return;
+        _serverStatus.ForeColor = Color.ForestGreen;
+        string name = s.Label.Split("   ")[0];
+        _serverStatus.Text = $"{name}: ONLINE  {s.Players}/{s.Max} players" + (s.Sectors > 1 ? "  (you join at its first sector)" : "");
     }
     /// <summary>The address to join: the typed host with the picked server's port.</summary>
     private string JoinAddress()
